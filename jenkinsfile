@@ -1,0 +1,180 @@
+pipeline {
+
+    agent any
+
+    parameters {
+
+        string(
+            name: 'IMAGE_TAG',
+            defaultValue: 'v1.0',
+            description: 'Docker image tag'
+        )
+
+        choice(
+            name: 'GIT_BRANCH',
+            choices: ['master', 'develop', 'release'],
+            description: 'Git branch to build'
+        )
+
+        booleanParam(
+            name: 'RUN_TESTS',
+            defaultValue: true,
+            description: 'Run Maven tests?'
+        )
+
+        booleanParam(
+            name: 'RUN_CONTAINER',
+            defaultValue: true,
+            description: 'Run Docker container?'
+        )
+
+        choice(
+            name: 'DEPLOY_ENV',
+            choices: ['DEV', 'QA', 'PROD'],
+            description: 'Deployment environment'
+        )
+    }
+
+    stages {
+
+        stage('Display Parameters') {
+            steps {
+                echo "======================================"
+                echo "IMAGE_TAG     = ${params.IMAGE_TAG}"
+                echo "GIT_BRANCH    = ${params.GIT_BRANCH}"
+                echo "RUN_TESTS     = ${params.RUN_TESTS}"
+                echo "RUN_CONTAINER = ${params.RUN_CONTAINER}"
+                echo "DEPLOY_ENV    = ${params.DEPLOY_ENV}"
+                echo "======================================"
+            }
+        }
+
+        stage('Checkout') {
+            steps {
+                echo "Checking out branch: ${params.GIT_BRANCH}"
+
+                checkout([
+                    $class: 'GitSCM',
+                    branches: [[name: "*/${params.GIT_BRANCH}"]],
+                    userRemoteConfigs: [[
+                        url: 'https://github.com/nisha191001/jenkins-parameterized-springboot.git'
+                    ]]
+                ])
+            }
+        }
+
+        stage('Maven Test') {
+            when {
+                expression {
+                    return params.RUN_TESTS
+                }
+            }
+
+            steps {
+                echo "RUN_TESTS=true -> Running Maven tests"
+                sh 'mvn clean test'
+            }
+        }
+
+        stage('Skip Maven Test') {
+            when {
+                expression {
+                    return !params.RUN_TESTS
+                }
+            }
+
+            steps {
+                echo "RUN_TESTS=false -> Maven tests skipped"
+            }
+        }
+
+        stage('Maven Package') {
+            steps {
+                sh 'mvn clean package -DskipTests'
+            }
+        }
+
+        stage('Docker Build') {
+            steps {
+                echo "Building Docker image: jenkins-parameterized-springboot:${params.IMAGE_TAG}"
+
+                sh """
+                    docker build -t jenkins-parameterized-springboot:${params.IMAGE_TAG} .
+                """
+            }
+        }
+
+        stage('Deploy DEV') {
+            when {
+                expression {
+                    return params.DEPLOY_ENV == 'DEV'
+                }
+            }
+
+            steps {
+                echo "Deploying to DEV"
+            }
+        }
+
+        stage('Deploy QA') {
+            when {
+                expression {
+                    return params.DEPLOY_ENV == 'QA'
+                }
+            }
+
+            steps {
+                echo "Deploying to QA"
+            }
+        }
+
+        stage('Deploy PROD') {
+            when {
+                expression {
+                    return params.DEPLOY_ENV == 'PROD'
+                }
+            }
+
+            steps {
+                echo "Deploying to PROD"
+            }
+        }
+
+        stage('Run Container') {
+            when {
+                expression {
+                    return params.RUN_CONTAINER
+                }
+            }
+
+            steps {
+                sh """
+                    docker rm -f jenkins-parameterized-app || true
+
+                    docker run -d \
+                    --name jenkins-parameterized-app \
+                    -p 8080:8080 \
+                    jenkins-parameterized-springboot:${params.IMAGE_TAG}
+                """
+            }
+        }
+
+        stage('Container Skipped') {
+            when {
+                expression {
+                    return !params.RUN_CONTAINER
+                }
+            }
+
+            steps {
+                echo "RUN_CONTAINER=false -> Container deployment skipped"
+            }
+        }
+    }
+
+    post {
+        always {
+            echo "Pipeline completed"
+        }
+    }
+}
